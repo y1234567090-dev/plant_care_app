@@ -1,0 +1,3 @@
+# The main app (main.py) needs only the standard library.
+# The backup scripts need:
+azure-storage-blob

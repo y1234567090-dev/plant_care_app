@@ -305,28 +305,23 @@ export default function App() {
 
   const handleWaterAllDue = () => {
     const today = getLocalIsoDate();
-    const wateredIds: number[] = [];
-    setPlants((prev) =>
-      prev.map((p) => {
-        const sched = evaluatePlantSchedule(p, today);
-        if (sched.status === 'overdue' || sched.status === 'due_today') {
-          wateredIds.push(p.id);
-          return { ...p, last_watered: today };
-        }
-        return p;
+    // Work out which plants are due before updating state, so history is never missed.
+    const dueIds = plants
+      .filter((p) => {
+        const { status } = evaluatePlantSchedule(p, today);
+        return status === 'overdue' || status === 'due_today';
       })
+      .map((p) => p.id);
+    if (dueIds.length === 0) return;
+
+    setPlants((prev) =>
+      prev.map((p) => (dueIds.includes(p.id) ? { ...p, last_watered: today } : p))
     );
-    if (wateredIds.length > 0) {
-      const stamp = Date.now();
-      setWateringEvents((prev) => [
-        ...prev,
-        ...wateredIds.map((pid, idx) => ({
-          id: `batch-${pid}-${stamp}-${idx}`,
-          plantId: pid,
-          date: today,
-        })),
-      ]);
-    }
+    const stamp = Date.now();
+    setWateringEvents((prev) => [
+      ...prev,
+      ...dueIds.map((pid) => ({ id: `batch-${pid}-${stamp}`, plantId: pid, date: today })),
+    ]);
   };
 
   const handleUpdateHealth = (id: number, health: PlantHealth): boolean => {
