@@ -23,6 +23,7 @@ import { CollectionView } from './components/CollectionView';
 import { PlantThumbnail } from './components/PlantThumbnail';
 import { ScheduleView } from './components/ScheduleView';
 import { SourceFilesView } from './components/SourceFilesView';
+import { Garden } from './api';
 import { createSeedPlants, createSeedWateringEvents } from './data/seedPlants';
 import {
   ActiveSection,
@@ -36,11 +37,8 @@ import {
 import { ImportedPlantInput } from './utils/csv';
 import { evaluatePlantSchedule, getLocalIsoDate } from './utils/schedule';
 
-const PLANTS_STORAGE_KEY = 'plant_care_tracker_plants_v1';
-const NEXT_ID_STORAGE_KEY = 'plant_care_tracker_next_id_v1';
 const BACKUPS_STORAGE_KEY = 'plant_care_tracker_backups_v1';
 const THEME_STORAGE_KEY = 'plant_care_tracker_theme_v1';
-const WATERING_EVENTS_STORAGE_KEY = 'plant_care_tracker_watering_events_v1';
 
 type PageView = 'front' | 'back';
 type ThemeMode = 'light' | 'dark';
@@ -63,36 +61,9 @@ function loadInitialTheme(): ThemeMode {
   return 'light';
 }
 
-function loadInitialPlants(): PlantRecord[] {
+function loadInitialBackups(key: string): BackupBlobRecord[] {
   try {
-    const raw = localStorage.getItem(PLANTS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch {
-    // Fallback to seed plants
-  }
-  return createSeedPlants();
-}
-
-function loadInitialNextId(initialPlants: PlantRecord[]): number {
-  try {
-    const raw = localStorage.getItem(NEXT_ID_STORAGE_KEY);
-    if (raw) {
-      const parsed = Number(raw);
-      if (Number.isInteger(parsed) && parsed > 0) return parsed;
-    }
-  } catch {
-    // Fallback to max + 1
-  }
-  const maxId = initialPlants.reduce((max, p) => Math.max(max, p.id), 0);
-  return maxId + 1;
-}
-
-function loadInitialBackups(): BackupBlobRecord[] {
-  try {
-    const raw = localStorage.getItem(BACKUPS_STORAGE_KEY);
+    const raw = localStorage.getItem(key);
     if (raw) {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed)) return parsed;
@@ -110,26 +81,21 @@ function getInitialPage(): PageView {
   return 'front';
 }
 
-function loadInitialWateringEvents(): WateringEventRecord[] {
-  try {
-    const raw = localStorage.getItem(WATERING_EVENTS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) return parsed;
-    }
-  } catch {
-    // Fallback to seed events
-  }
-  return createSeedWateringEvents();
+interface AppProps {
+  userId: number;
+  initialGarden: Garden;
+  onGardenChange: (garden: Garden) => void;
 }
 
-export default function App() {
+export default function App({ userId, initialGarden, onGardenChange }: AppProps) {
+  // Backup snapshots are kept per user so accounts sharing a browser stay separate.
+  const backupsKey = `${BACKUPS_STORAGE_KEY}_${userId}`;
   const [theme, setTheme] = useState<ThemeMode>(() => loadInitialTheme());
-  const [plants, setPlants] = useState<PlantRecord[]>(() => loadInitialPlants());
-  const [nextId, setNextId] = useState<number>(() => loadInitialNextId(plants));
-  const [backups, setBackups] = useState<BackupBlobRecord[]>(() => loadInitialBackups());
-  const [wateringEvents, setWateringEvents] = useState<WateringEventRecord[]>(() =>
-    loadInitialWateringEvents()
+  const [plants, setPlants] = useState<PlantRecord[]>(initialGarden.plants);
+  const [nextId, setNextId] = useState<number>(initialGarden.nextId);
+  const [backups, setBackups] = useState<BackupBlobRecord[]>(() => loadInitialBackups(backupsKey));
+  const [wateringEvents, setWateringEvents] = useState<WateringEventRecord[]>(
+    initialGarden.wateringEvents
   );
 
   const [currentPage, setCurrentPage] = useState<PageView>(() => getInitialPage());
@@ -172,29 +138,22 @@ export default function App() {
   };
 
   useEffect(() => {
-    try {
-      localStorage.setItem(PLANTS_STORAGE_KEY, JSON.stringify(plants));
-      localStorage.setItem(NEXT_ID_STORAGE_KEY, String(nextId));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [plants, nextId]);
+    // Events of deleted plants are dropped along with the plant.
+    const ids = new Set(plants.map((p) => p.id));
+    onGardenChange({
+      plants,
+      nextId,
+      wateringEvents: wateringEvents.filter((e) => ids.has(e.plantId)),
+    });
+  }, [plants, nextId, wateringEvents, onGardenChange]);
 
   useEffect(() => {
     try {
-      localStorage.setItem(BACKUPS_STORAGE_KEY, JSON.stringify(backups));
+      localStorage.setItem(backupsKey, JSON.stringify(backups));
     } catch {
       // Ignore storage quota errors
     }
-  }, [backups]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(WATERING_EVENTS_STORAGE_KEY, JSON.stringify(wateringEvents));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [wateringEvents]);
+  }, [backups, backupsKey]);
 
   const scheduleSummary = useMemo(() => {
     const todayIso = getLocalIsoDate();
